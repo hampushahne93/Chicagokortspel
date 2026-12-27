@@ -17,7 +17,7 @@ export class TableScene {
     this.on = on; const mobile = matchMedia('(pointer:coarse)').matches; this.hi = !mobile;
     const r = this.r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }); r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.06; r.localClippingEnabled = true; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFSoftShadowMap; this.maxPR = Math.min(devicePixelRatio, mobile ? 1.6 : 2); r.setPixelRatio(this.maxPR);
     this.scene = new T.Scene(); this.scene.background = new T.Color(0x0c1212); this.cam = new T.PerspectiveCamera(58, 1, .04, 20); this.scene.add(this.cam);
-    this.people = new Map(); this.src = {}; this.tw = []; this.trick = new Map(); this.rows = new Map(); this.marked = new Set(); this.hand = []; this.yaw = 0; this.pitch = 0; this.dragYaw = 0; this.dragPitch = 0; this.t = 0; this.ray = new T.Raycaster(); this.mouse = new T.Vector2(9, 9); this.legal = new Set(); this.lastDrag = -9; this.mode = 'menu'; this.camPos = V(0, 1.5, 2); this.fps = [];
+    this.people = new Map(); this.src = {}; this.tw = []; this.trick = new Map(); this.rows = new Map(); this.marked = new Set(); this.pre = null; this.hand = []; this.yaw = 0; this.pitch = 0; this.dragYaw = 0; this.dragPitch = 0; this.t = 0; this.ray = new T.Raycaster(); this.mouse = new T.Vector2(9, 9); this.legal = new Set(); this.lastDrag = -9; this.mode = 'menu'; this.camPos = V(0, 1.5, 2); this.fps = [];
     this.input(canvas); addEventListener('resize', () => this.resize()); this.resize();
   }
   async load(progress) {
@@ -53,7 +53,8 @@ export class TableScene {
   }
   pick() { if (this.mouse.x > 2 || !this.hand.length) return null; this.ray.setFromCamera(this.mouse, this.cam); const h = this.ray.intersectObjects(this.hand.map(c => c.hit), false); return h.length ? h.reduce((a, b) => b.object.userData.i > a.object.userData.i ? b : a).object.userData.c : null; }
   click(touch) {
-    const c = this.pick(); if (!c) { this.sel = null; return; } if (this.swapping) { this.marked.has(c.id) ? this.marked.delete(c.id) : this.marked.add(c.id); this.on.sound('card'); return this.on.mark(); } if (!this.legal.has(c.id)) { if (this.legal.size) this.on.illegal(c.id); return; }
+    const c = this.pick(); if (!c) { this.sel = null; return; } if (this.swapping) { this.marked.has(c.id) ? this.marked.delete(c.id) : this.marked.add(c.id); this.on.sound('card'); return this.on.mark(); }
+    if (this.canPre) { const t = this.S.trick, led = t.length && !t.some(x => x.seat === this.S.me) ? Math.floor(t[0].card / 13) : null; if (this.pre !== c.id && led != null && Math.floor(c.id / 13) !== led && this.hand.some(o => Math.floor(o.id / 13) === led)) return this.on.illegal(c.id); this.pre = this.pre === c.id ? null : c.id; this.on.sound('card'); return this.on.mark(); } if (!this.legal.has(c.id)) { if (this.legal.size) this.on.illegal(c.id); return; }
     if (touch && this.sel !== c.id) { this.sel = c.id; return; } this.sel = null; this.legal = new Set(); this.on.play(c.id);
   }
   // ---- animationer
@@ -65,7 +66,10 @@ export class TableScene {
     const prev = this.S; this.S = S; const others = S.me < 0 ? S.seats.length : S.seats.length - 1; this.L = layout(Math.max(1, others)); this.w.setTable(this.L.h);
     this.syncPeople(S); const ev = S.ev?.k, fresh = !prev || prev.code !== S.code;
     if (S.phase === 'lobby' || S.phase === 'end' || S.phase === 'score') this.clearTrick(); if (S.phase === 'lobby') this.clearRows();
-    this.swapping = S.phase === 'swap' && S.turn === S.me && S.me >= 0; if (!this.swapping) this.marked.clear();
+    // förval: byten och kort kan väljas innan det är ens tur
+    const m = S.seats[S.me], left = !!m && (m.swaps?.length ?? 2) < 2; this.swapping = left && (['deal', 'swap'].includes(S.phase) || S.phase === 'best' && S.stage === 1) && !this.locked;
+    if (!left || ev === 'deal' || ev === 'swap' && S.ev.seat === S.me) this.marked.clear(); for (const c of this.marked) if (!S.hand.includes(c)) this.marked.delete(c);
+    this.canPre = !!m && S.hand.length > 0 && S.stage === 2 && ['lead', 'play', 'trick'].includes(S.phase) && S.turn !== S.me; if (!S.hand.includes(this.pre) || !['lead', 'play', 'trick'].includes(S.phase)) this.pre = null;
     if (ev === 'deal') { this.clearTrick(); this.clearRows(); this.setHand(S.hand, true); this.deal(S); } else if (ev === 'swap' && !fresh) { this.dealing = false; this.swap(S); }
     else if (!this.dealing || S.phase !== 'deal') { this.dealing = false; this.setHand(S.hand, false); S.seats.forEach(s => { const e = this.people.get(s.pid); if (e && !(e.busy > this.t)) e.count = s.count; }); }
     this.deck.visible = this.waste.visible = false; if (['deal', 'swap', 'best'].includes(S.phase) && S.stage < 2 || S.phase === 'swap') { this.deck.visible = true; this.waste.visible = S.seats.some(s => s.swaps?.some(Boolean)); }
@@ -153,8 +157,8 @@ export class TableScene {
     const S = this.S, e = this.people.get(S.seats[S.me].pid), n = this.hand.length, c = this.cam; const vh = 2 * Math.tan(c.fov * Math.PI / 360), D = .5, vw = vh * c.aspect;
     // fläkten följer blicken så att korten alltid går att läsa
     const small = innerHeight < 520, sc = Math.min((this.portrait ? .2 : small ? .31 : .265) * vh * D / .0921, vw * D * .92 / (.0635 + (n - 1) * .034)); const tgt = V(0, -vh * D * .5 + .0921 * sc * (this.portrait ? .78 : small ? .33 : .42), -D).applyMatrix4(c.matrixWorld); this.handG.position.copy(tgt); this.handG.quaternion.copy(c.quaternion).multiply(new T.Quaternion().setFromAxisAngle(V(1, 0, 0), -.16)); this.handG.scale.setScalar(sc); this.handG.updateMatrixWorld(true);
-    const hov = this.pick(); this.hov = hov?.id ?? null; const mine = this.legal.size > 0; this.r.domElement.style.cursor = hov && this.legal.has(hov.id) ? 'pointer' : 'grab'; const wide = this.portrait ? .03 : .036, k = 1 - Math.exp(-14 * dt);
-    this.hand.forEach((o, i) => { const u = i - (n - 1) / 2, ok = !mine || this.legal.has(o.id), up = this.marked.has(o.id) ? .024 : (o.id === this.sel || (o === hov && (!mine || ok))) ? .026 : mine && ok ? .008 : 0; const st = Math.min(wide, (vw * D * .92 / sc - .0635) / Math.max(1, n - 1)); const x = u * st, y = -u * u * .0011 + up, r = -u * .035; o.x += (x - o.x) * k; o.y += (y - o.y) * k; o.r += (r - o.r) * k; o.m.position.set(o.x, o.y, i * .0012); o.m.rotation.z = o.r; dim(o.m, mine && !ok); if (o.id === (S.trick.find(t => t.seat === S.me)?.card)) o.m.visible = false; }); if (hov) this.lastOwn = hov;
+    const hov = this.pick(); this.hov = hov?.id ?? null; const mine = this.legal.size > 0; this.r.domElement.style.cursor = hov && (this.legal.has(hov.id) || this.swapping || this.canPre) ? 'pointer' : 'grab'; const wide = this.portrait ? .03 : .036, k = 1 - Math.exp(-14 * dt);
+    this.hand.forEach((o, i) => { const u = i - (n - 1) / 2, ok = !mine || this.legal.has(o.id), up = this.marked.has(o.id) || o.id === this.pre ? .024 : (o.id === this.sel || (o === hov && (!mine || ok))) ? .026 : mine && ok ? .008 : 0; const st = Math.min(wide, (vw * D * .92 / sc - .0635) / Math.max(1, n - 1)); const x = u * st, y = -u * u * .0011 + up, r = -u * .035; o.x += (x - o.x) * k; o.y += (y - o.y) * k; o.r += (r - o.r) * k; o.m.position.set(o.x, o.y, i * .0012); o.m.rotation.z = o.r; dim(o.m, mine && !ok); if (o.id === (S.trick.find(t => t.seat === S.me)?.card)) o.m.visible = false; }); if (hov) this.lastOwn = hov;
     if (e?.p) { const p = e.p; p.hold = n ? 1 : 0; p.look.set(0, 1, 0); if (n) { const L = p.root; L.updateWorldMatrix(true, false); const g = V(.03, -.05, -.02).applyMatrix4(this.handG.matrixWorld); L.worldToLocal(g); p.fan.position.copy(g); const q = this.handG.quaternion.clone().multiply(new T.Quaternion().setFromAxisAngle(V(0, 1, 0), Math.PI)); p.fan.quaternion.copy(L.getWorldQuaternion(new T.Quaternion()).invert().multiply(q)); } }
   }
   marks() { // var skyltarna för korten på bordet ska sitta

@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 import { GOAL, HAND, SWAPS, LAST, CHICAGO, MAX_SEATS, makeDeck, shuffle, sortHand, legalCards, trickWinner, bestHand, suit } from './rules.js';
-import { botSwap, botPlay, botCall } from './bot.js';
+import { botSwap, botOpen, botPlay, botCall } from './bot.js';
 
 export const CHARS = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6'];
 const BOTS = { m1: 'Robban', m2: 'Göran', m3: 'Malik', m4: 'Lennart', m5: 'Micke', m6: 'Sam', f1: 'Sanna', f2: 'Jessica', f3: 'Tove', f4: 'Annika', f5: 'Linnea', f6: 'Nadia' };
@@ -11,7 +11,7 @@ const id = () => randomBytes(12).toString('hex');
 
 export class Room {
   constructor(code, opts, onEmpty) {
-    Object.assign(this, { code, onEmpty, solo: !!opts.solo, level: ['easy', 'normal', 'hard'].includes(opts.level) ? opts.level : 'normal', size: Math.min(MAX_SEATS, Math.max(2, opts.size | 0 || 4)) });
+    Object.assign(this, { code, onEmpty, solo: !!opts.solo, oneUp: opts.oneUp === true, open: null, level: ['easy', 'normal', 'hard'].includes(opts.level) ? opts.level : 'normal', size: Math.min(MAX_SEATS, Math.max(2, opts.size | 0 || 4)) });
     this.seats = []; this.waiting = []; this.phase = 'lobby'; this.host = null; this.history = []; this.timers = {}; this.seq = 0; this.touch();
   }
   touch() { this.last = Date.now(); }
@@ -63,10 +63,10 @@ export class Room {
     this.history = []; this.round = -1; this.dealer = Math.floor(Math.random() * this.seats.length); this.nextRound();
   }
   takeWaiting() { for (const w of this.waiting) if (this.seats.length < MAX_SEATS) this.seats.push(w); this.waiting = []; }
-  config(pid, { size, level }) {
+  config(pid, { size, level, oneUp }) {
     if (pid !== this.host || this.phase !== 'lobby') return;
     if (size) this.size = Math.min(MAX_SEATS, Math.max(2, this.seats.length, size | 0));
-    if (['easy', 'normal', 'hard'].includes(level)) this.level = level; this.push();
+    if (['easy', 'normal', 'hard'].includes(level)) this.level = level; if (typeof oneUp === 'boolean') this.oneUp = oneUp; this.push();
   }
   nextRound() {
     this.stop();
@@ -76,7 +76,7 @@ export class Room {
     const n = this.seats.length; if (this.round) this.dealer = (this.dealer + 1) % n;
     this.stock = shuffle(makeDeck()); this.waste = [];
     this.seats.forEach(s => Object.assign(s, FRESH(), { score: s.score, hand: sortHand(this.stock.splice(0, HAND)), ready: false }));
-    this.trick = []; this.chicago = null; this.stage = 0; this.result = null; this.phase = 'deal'; this.turn = null; this.push({ k: 'deal' });
+    this.trick = []; this.open = null; this.chicago = null; this.stage = 0; this.result = null; this.phase = 'deal'; this.turn = null; this.push({ k: 'deal' });
     this.later('go', T(1500 + HAND * 130), () => this.startSwap());
   }
   after(i) { return (i + 1) % this.seats.length; }
@@ -84,13 +84,24 @@ export class Room {
   // ---- byten
   startSwap() { this.stage++; this.result = null; this.phase = 'swap'; this.turn = this.after(this.dealer); this.askTurn(); }
   doSwap(i, cards) {
-    if (this.phase !== 'swap' || i !== this.turn || !Array.isArray(cards)) return; const s = this.seats[i], out = [...new Set(cards)];
+    if (this.phase !== 'swap' || i !== this.turn || this.open || !Array.isArray(cards)) return; const s = this.seats[i], out = [...new Set(cards)];
     if (out.length > HAND || !out.every(c => s.hand.includes(c))) return; this.touch();
-    s.hand = s.hand.filter(c => !out.includes(c)); let mixed = false;
-    for (let k = 0; k < out.length; k++) { if (!this.stock.length) { this.stock = shuffle(this.waste); this.waste = []; mixed = true; } s.hand.push(this.stock.pop()); }
-    this.waste.push(...out); s.own.push(...out); sortHand(s.hand); s.swaps.push(out.length); // de egna slängda korten ligger kvar till nästa blandning
+    s.hand = s.hand.filter(c => !out.includes(c)); this.mixed = false;
+    if (this.oneUp && out.length === 1) { const card = this.draw(); this.open = { card, out }; return this.askTurn({ k: 'open', seat: i, card, mixed: this.mixed }); }
+    for (let k = 0; k < out.length; k++) s.hand.push(this.draw());
+    this.swapped(i, out);
+  }
+  draw() { if (!this.stock.length) { this.stock = shuffle(this.waste); this.waste = []; this.mixed = true; } return this.stock.pop(); }
+  // 1 up: ta det öppna kortet, eller tacka nej och få nästa kort dolt
+  doOpen(i, take) {
+    if (this.phase !== 'swap' || i !== this.turn || !this.open || typeof take !== 'boolean') return; this.touch(); const { card, out } = this.open, s = this.seats[i]; this.mixed = false;
+    s.hand.push(take ? card : this.draw()); this.open = null; if (!take) { this.waste.push(card); for (const q of this.seats) q.own.push(card); }
+    this.swapped(i, out, { up: take, card });
+  }
+  swapped(i, out, up) {
+    const s = this.seats[i], mixed = this.mixed; this.waste.push(...out); s.own.push(...out); sortHand(s.hand); s.swaps.push(out.length); // de egna slängda korten ligger kvar till nästa blandning
     if (mixed) for (const q of this.seats) q.own = q.own.filter(c => this.waste.includes(c));
-    const ev = { k: 'swap', seat: i, n: out.length, mixed }, done = i === this.dealer; this.hush(); this.push(ev);
+    const ev = { k: 'swap', seat: i, n: out.length, mixed, ...up }, done = i === this.dealer; this.hush(); this.push(ev);
     this.later('go', T(out.length ? 1500 : 800), () => { if (!done) { this.turn = this.after(i); return this.askTurn(); } this.stage < SWAPS ? this.showBest() : this.startCall(); });
   }
   // bästa hand efter första bytet
@@ -117,13 +128,13 @@ export class Room {
   }
   auto(me) {
     const s = this.seats[me], v = this.view(me);
-    if (this.phase === 'swap') this.doSwap(me, botSwap(s.hand, this.stage, v.n, s.own, this.level)); else if (this.phase === 'call') this.doCall(me, s.bot && botCall(v, this.level)); else this.doPlay(me, botPlay(v, this.level));
+    if (this.phase === 'swap' && this.open) this.doOpen(me, botOpen(s.hand, this.open.card, this.stage, v.n, s.own, this.level)); else if (this.phase === 'swap') this.doSwap(me, botSwap(s.hand, this.stage, v.n, s.own, this.level)); else if (this.phase === 'call') this.doCall(me, s.bot && botCall(v, this.level)); else this.doPlay(me, botPlay(v, this.level));
   }
-  askTurn() {
+  askTurn(ev) {
     const s = this.seats[this.turn], me = this.turn; this.deadline = null; clearTimeout(this.timers.turn); const auto = () => this.auto(me);
-    if (s.bot) this.later('turn', T(this.phase === 'play' ? 800 + Math.random() * 900 : 900 + Math.random() * 900), auto);
+    if (s.bot) this.later('turn', T((this.open ? 900 : 0) + (this.phase === 'play' ? 800 + Math.random() * 900 : 900 + Math.random() * 900)), auto);
     else if (!this.solo) { const ms = s.ws ? 60000 : 9000; this.deadline = Date.now() + ms; this.later('turn', T(ms), auto); }
-    this.push();
+    this.push(ev);
   }
   legal(i) { return legalCards(this.seats[i].hand, this.trick.length ? suit(this.trick[0].card) : null); }
   doPlay(i, c) {
@@ -161,6 +172,7 @@ export class Room {
       case 'start': return this.start(p.pid);
       case 'lobby': return this.toLobby(p.pid);
       case 'swap': return i >= 0 && this.doSwap(i, m.cards);
+      case 'open': return i >= 0 && this.doOpen(i, m.take);
       case 'call': return i >= 0 && this.doCall(i, m.yes);
       case 'play': return i >= 0 && this.doPlay(i, m.card);
       case 'ready': return this.ready(p);
@@ -171,7 +183,7 @@ export class Room {
   send(p, o) { if (p.ws?.readyState === 1) p.ws.send(JSON.stringify(o)); }
   push(ev, partial) {
     this.seq++; const base = {
-      t: 'state', seq: this.seq, ev: ev ?? null, code: this.code, solo: this.solo, phase: this.phase, host: this.host, size: this.size, level: this.level, round: this.round ?? 0, cards: HAND, goal: GOAL, stage: this.stage ?? 0, swaps: SWAPS, chicago: this.chicago ?? null, result: this.result ?? null,
+      t: 'state', seq: this.seq, ev: ev ?? null, code: this.code, solo: this.solo, phase: this.phase, host: this.host, size: this.size, level: this.level, oneUp: this.oneUp, open: this.open?.card ?? null, round: this.round ?? 0, cards: HAND, goal: GOAL, stage: this.stage ?? 0, swaps: SWAPS, chicago: this.chicago ?? null, result: this.result ?? null,
       dealer: this.dealer, turn: partial ? null : this.turn, trick: this.trick ?? [], left: this.deadline ? this.deadline - Date.now() : null, history: this.history,
       seats: this.seats.map(s => ({ pid: s.pid, name: s.name, char: s.char, bot: s.bot, on: !!s.ws || s.bot, tricks: s.tricks, swaps: s.swaps, laid: s.laid, score: s.score, count: s.hand.length, ready: !!s.ready, cards: this.phase === 'score' && this.shown ? sortHand((s.full ?? s.hand).slice()) : null })),
       waiting: this.waiting.map(s => s.name)

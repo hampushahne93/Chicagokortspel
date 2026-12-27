@@ -31,6 +31,12 @@ export function botSwap(hand, stage, n, seen, level) {
   }
   return best;
 }
+// 1 up: ta det öppna kortet om det är bättre än ett okänt i snitt
+export function botOpen(four, card, stage, n, seen, level) {
+  const val = c => { const h = [...four, c], e = evalHand(h), pts = Math.min(20, POINTS[e.type]); return pts * pBest(e.key, stage, n) + (stage === 1 ? pts * pBest(e.key, 2, n) * .8 : LAST * trickSense(h, n)); };
+  if (level === 'easy' && Math.random() < .3) return Math.random() < .5;
+  const no = new Set([...four, card, ...seen]), U = makeDeck().filter(c => !no.has(c)); return val(card) >= U.reduce((s, c) => s + val(c), 0) / U.length;
+}
 // ---- spela ut korten. v: {n, me, hand, counts[], trick[], seen[], turn, voids[], chicago}
 function dealOut(v, unknown) {
   shuffle(unknown); let k = 0; const hands = v.counts.map((c, i) => i === v.me ? v.hand.slice() : (k += c, unknown.slice(k - c, k)));

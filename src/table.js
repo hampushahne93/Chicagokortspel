@@ -67,12 +67,13 @@ export class TableScene {
     this.syncPeople(S); const ev = S.ev?.k, fresh = !prev || prev.code !== S.code;
     if (S.phase === 'lobby' || S.phase === 'end' || S.phase === 'score') this.clearTrick(); if (S.phase === 'lobby') this.clearRows();
     // förval: byten och kort kan väljas innan det är ens tur
-    const m = S.seats[S.me], left = !!m && (m.swaps?.length ?? 2) < 2; this.swapping = left && (['deal', 'swap'].includes(S.phase) || S.phase === 'best' && S.stage === 1) && !this.locked;
+    const m = S.seats[S.me], left = !!m && (m.swaps?.length ?? 2) < 2; this.swapping = left && (['deal', 'swap'].includes(S.phase) || S.phase === 'best' && S.stage === 1) && !this.locked && !(S.open != null && S.turn === S.me);
     if (!left || ev === 'deal' || ev === 'swap' && S.ev.seat === S.me) this.marked.clear(); for (const c of this.marked) if (!S.hand.includes(c)) this.marked.delete(c);
     this.canPre = !!m && S.hand.length > 0 && S.stage === 2 && ['lead', 'play', 'trick'].includes(S.phase) && S.turn !== S.me; if (!S.hand.includes(this.pre) || !['lead', 'play', 'trick'].includes(S.phase)) this.pre = null;
-    if (ev === 'deal') { this.clearTrick(); this.clearRows(); this.setHand(S.hand, true); this.deal(S); } else if (ev === 'swap' && !fresh) { this.dealing = false; this.swap(S); }
+    if (ev === 'deal') { this.clearTrick(); this.clearRows(); this.setHand(S.hand, true); this.deal(S); } else if (ev === 'open' && !fresh) { this.dealing = false; this.openUp(S); } else if (ev === 'swap' && S.ev.up != null && !fresh && this.up) { this.dealing = false; this.closeUp(S); } else if (ev === 'swap' && !fresh) { this.dealing = false; this.swap(S); }
     else if (!this.dealing || S.phase !== 'deal') { this.dealing = false; this.setHand(S.hand, false); S.seats.forEach(s => { const e = this.people.get(s.pid); if (e && !(e.busy > this.t)) e.count = s.count; }); }
     this.deck.visible = this.waste.visible = false; if (['deal', 'swap', 'best'].includes(S.phase) && S.stage < 2 || S.phase === 'swap') { this.deck.visible = true; this.waste.visible = S.seats.some(s => s.swaps?.some(Boolean)); }
+    if (S.open == null) this.dropUp(); else if (!this.up) { this.up = makeCard(S.open); this.up.position.copy(this.upPos()); this.up.rotation.set(-Math.PI / 2, 0, 0); this.up.scale.setScalar(2.1); this.scene.add(this.up); }
     // kort i mitten; efter sticket flyttas varje kort till raden framför den som lade det
     for (const t of S.trick) if (!this.trick.has(t.seat)) this.putCard(t, ev === 'play' && S.ev.seat === t.seat);
     if (ev === 'trick' && !fresh) this.collect(); else if (!S.trick.length) this.clearTrick();
@@ -122,6 +123,24 @@ export class TableScene {
       const d = makeCard(null); d.visible = false; d.position.copy(dp); d.rotation.set(Math.PI / 2, 0, 0); d.scale.setScalar(1.25); this.scene.add(d);
       this.fly(d, hand, [Math.PI / 2, 0, sl.ry], .36, { arc: .08, delay: .62 + i * .11, done: () => { this.scene.remove(d); if (fresh[i]) { fresh[i].m.visible = true; } if (e && e.busy > this.t) e.count = Math.min(5, e.count + 1); this.on.sound('deal'); } });
     }
+  }
+  // ---- 1 up: det nya kortet vänds upp på bordet, sedan tar man det eller får nästa dolt
+  upPos() { return V(0, TOP + .012, -.3); }
+  dropUp() { if (this.up) { this.scene.remove(this.up); this.up = null; } }
+  spots(seat) { const own = seat === this.S.me, sl = this.slotOf(seat), hp = this.edge(sl, own ? .1 : .12); return { own, sl, hand: V(hp.x, own ? 1 : .95, hp.z), wp: V(-.075, TOP + .02, -.13), dp: V(.075, TOP + .03, -.13), e: this.people.get(this.S.seats[seat].pid) }; }
+  openUp(S) {
+    const { own, sl, hand, wp, dp, e } = this.spots(S.ev.seat), g = own ? this.hand.find(c => !S.hand.includes(c.id)) : null, m = makeCard(g ? g.id : null);
+    if (g) { g.m.getWorldPosition(m.position); g.m.getWorldQuaternion(m.quaternion); m.scale.copy(g.m.getWorldScale(V())); } else { m.position.copy(hand); m.rotation.set(Math.PI / 2, 0, sl.ry); } this.scene.add(m); this.setHand(S.hand, false);
+    if (e) { e.count = 4; e.busy = this.t + .8; e.p?.play(wp); } this.fly(m, wp, [Math.PI / 2, 0, .3], .36, { arc: .07, scale: 1.25, delay: own ? 0 : .2, done: () => { this.scene.remove(m); if (this.S.phase === 'swap') this.waste.visible = true; this.on.sound('card'); } });
+    this.dropUp(); const u = this.up = makeCard(S.ev.card); u.position.copy(dp); u.rotation.set(Math.PI / 2, 0, 0); u.scale.setScalar(1.25); u.visible = false; this.scene.add(u); this.fly(u, this.upPos(), [-Math.PI / 2, 0, 0], .5, { arc: .12, scale: 2.1, delay: .5, done: () => this.on.sound('card') });
+  }
+  closeUp(S) {
+    const { own, sl, hand, wp, dp, e } = this.spots(S.ev.seat), old = new Set(this.hand.map(c => c.id)), u = this.up; this.up = null; this.setHand(S.hand, false);
+    const f = own ? this.hand.find(c => !old.has(c.id)) : null; if (f) { f.m.visible = false; f.y = .05; setTimeout(() => { f.m.visible = true; }, 1800); } if (e) { e.count = 4; e.busy = this.t + 1.3; }
+    const got = () => { if (f) f.m.visible = true; if (e) e.count = 5; this.on.sound('deal'); };
+    if (S.ev.up) { if (e) e.p?.play(this.upPos()); return this.fly(u, hand, [own ? 0 : Math.PI / 2, 0, own ? 0 : sl.ry], .42, { arc: .08, scale: 1, delay: .2, done: () => { this.scene.remove(u); got(); } }); }
+    this.fly(u, wp, [Math.PI / 2, 0, .8], .4, { arc: .1, scale: 1.25, done: () => { this.scene.remove(u); this.on.sound('card'); } });
+    const d = makeCard(null); d.visible = false; d.position.copy(dp); d.rotation.set(Math.PI / 2, 0, 0); d.scale.setScalar(1.25); this.scene.add(d); this.fly(d, hand, [Math.PI / 2, 0, sl.ry], .4, { arc: .08, delay: .4, done: () => { this.scene.remove(d); got(); } });
   }
   // ---- egna rader med lagda kort, så att hela handen syns när given är slut
   rowPos(seat, k) { const s = this.slotOf(seat), own = seat === this.S.me, b = this.edge(s, own ? .245 : .14), f = this.dir(s), o = (k - 2) * (own ? .062 : .05) + (own ? 0 : .02); return { p: V(b.x - f.z * o, TOP + .0045 + k * .0008, b.z + f.x * o), r: [-Math.PI / 2, 0, s.ry + Math.PI], sc: own ? 1.15 : 1.05 }; }

@@ -19,5 +19,6 @@ Klientkoden ligger i `src/`. Efter en ändring: `npm install --include=dev` och 
 - Typsnitt: Bricolage Grotesque (SIL Open Font License)
 
 ## Regler i den här versionen
+1 up kan slås på när partiet startas (avstängt från början).
 2 byten. Poäng för bästa hand efter första bytet och efter utläggningen. Sista sticket 5. Chicago +15/−15, kräver 15 poäng, den som ropar börjar. Fyrtal 7. Först till 52. Högsta sidokort avgör.
 Reglerna finns i `server/rules.js` och `server/room.js`.

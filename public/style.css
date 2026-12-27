@@ -44,3 +44,5 @@ td small{font-size:13px;color:#2c6b3f;font-weight:600}td small.neg{color:#b3261e
 .mid:has(.say){bottom:calc(var(--hand) + 34px)}
 @media (max-height:520px){.mid:has(.say){bottom:88px}.sums{grid-template-columns:1fr 1fr;min-width:min(760px,90vw)}.paper{gap:10px}}
 .bid.set{border-color:var(--brass)}.say .rd{color:#ff8d73}
+.bid.swap{gap:10px}.bid.swap>div{margin-right:8px}.bid.swap .btn{white-space:nowrap}.bid.swap .btn:not(.pri){min-width:0}
+@media (max-width:640px) and (orientation:portrait){.bid.swap:not(.set){flex-wrap:wrap;justify-content:center;width:min(330px,calc(100vw - 20px))}.bid.swap:not(.set)>div{flex:1 0 100%;margin:0;text-align:center}.bid.swap:not(.set) .btn{flex:1}}
